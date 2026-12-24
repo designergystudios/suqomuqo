@@ -9,9 +9,11 @@ import {
   Plus,
   ReceiptText,
   Settings,
+  ShieldCheck,
   Users,
   X,
 } from 'lucide-react';
+import type { User } from '@supabase/supabase-js';
 import {
   ActiveView,
   AppState,
@@ -32,6 +34,7 @@ import { PropertyWorkspaceView } from './components/PropertyWorkspaceView';
 import { ReceiptsView } from './components/ReceiptsView';
 import { ReportsView } from './components/ReportsView';
 import { SettingsView } from './components/SettingsView';
+import { AdminView } from './components/AdminView';
 import { OwnerModal } from './components/OwnerModal';
 import { BulkAddOwnersModal } from './components/BulkAddOwnersModal';
 import { ReminderMode, WhatsAppRemindersModal } from './components/WhatsAppRemindersModal';
@@ -69,6 +72,7 @@ const GLOBAL_NAV: {
   { id: 'reports', label: 'Ledger Reports', icon: FileText },
   { id: 'properties', label: 'Manage Properties', icon: Building2 },
   { id: 'settings', label: 'Terms & Settings', icon: Settings },
+  { id: 'admin', label: 'Admin Section', icon: ShieldCheck },
 ];
 
 export default function App() {
@@ -97,6 +101,8 @@ export default function App() {
   const [waModalOpen, setWaModalOpen] = useState(false);
   const [waDefaultPropertyId, setWaDefaultPropertyId] = useState<string>('all');
   const [waDefaultMode, setWaDefaultMode] = useState<ReminderMode>('rent');
+  const [adminUser, setAdminUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(isSupabaseConfigured);
 
   const [syncInfo, setSyncInfo] = useState<SyncStatusInfo>({
     status: isSupabaseConfigured ? 'connecting' : 'local',
@@ -267,6 +273,34 @@ export default function App() {
       errorMessage: firstErr,
     }));
   }, [resolveRestSuccessStatus]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) {
+      setAuthLoading(false);
+      return;
+    }
+    const client = supabase;
+    let active = true;
+
+    client.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      setAdminUser(data.session?.user ?? null);
+      setAuthLoading(false);
+    });
+
+    const { data: authListener } = client.auth.onAuthStateChange((_event, session) => {
+      if (!active) return;
+      setAdminUser(session?.user ?? null);
+      setAuthLoading(false);
+      // Re-pull after sign-in/out so RLS-protected tables load immediately
+      handleSyncNow();
+    });
+
+    return () => {
+      active = false;
+      authListener.subscription.unsubscribe();
+    };
+  }, [handleSyncNow]);
 
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) return;
@@ -646,6 +680,8 @@ export default function App() {
         return `${state.companyName} / Ledger Reports & PDFs`;
       case 'settings':
         return `${state.companyName} / Terms & Settings`;
+      case 'admin':
+        return `${state.companyName} / Admin Section`;
       default:
         return state.companyName;
     }
@@ -939,6 +975,22 @@ export default function App() {
               onUpdateSettings={handleUpdateSettings}
               onImportState={handleImportState}
               onResetState={handleResetState}
+            />
+          )}
+
+          {activeView === 'admin' && (
+            <AdminView
+              state={state}
+              selectedYear={selectedYear}
+              adminUser={adminUser}
+              authLoading={authLoading}
+              syncInfo={syncInfo}
+              onSyncNow={handleSyncNow}
+              onPushLocalToRemote={handlePushLocalToRemote}
+              onRunDiagnostics={handleRunDiagnostics}
+              onImportState={handleImportState}
+              onResetState={handleResetState}
+              onNavigate={setActiveView}
             />
           )}
         </main>

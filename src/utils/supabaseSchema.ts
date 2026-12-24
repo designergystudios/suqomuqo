@@ -170,18 +170,67 @@ begin
   end loop;
 end $$;
 
+-- Ensure PostgREST roles can access the tables (avoids PostgreSQL 42501 permission denied)
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on table
+  public.company_settings,
+  public.properties,
+  public.container_owners,
+  public.tenants,
+  public.rent_payments
+to anon, authenticated;
+
 -- Row Level Security (RLS) note:
 -- This app currently connects with your VITE_SUPABASE_ANON_KEY (no login screen yet).
--- If your Supabase project has RLS enabled on these tables, REST reads/writes will fail with
--- "Permission denied (42501)" until policies exist.
--- For a production deployment with public URL access, add Supabase Auth first and restrict
--- policies to authenticated admin users (e.g. auth.role() = 'authenticated').
--- To test quickly in a private Supabase project before adding Auth, you can uncomment the
--- development-only policies below (do not leave these open on sensitive public data):
+-- For production with a public URL, add Supabase Auth first and restrict policies to
+-- authenticated admin users (e.g. auth.role() = 'authenticated').
+-- To allow the current single-team dashboard to sync before adding Auth, uncomment and run:
 --
--- alter table public.company_settings disable row level security;
--- alter table public.properties disable row level security;
--- alter table public.container_owners disable row level security;
--- alter table public.tenants disable row level security;
--- alter table public.rent_payments disable row level security;
+-- do $$
+-- declare
+--   tbl text;
+-- begin
+--   foreach tbl in array array['company_settings', 'properties', 'container_owners', 'tenants', 'rent_payments'] loop
+--     execute format('alter table public.%I enable row level security', tbl);
+--     execute format('drop policy if exists "suqomuqo_app_access" on public.%I', tbl);
+--     execute format('create policy "suqomuqo_app_access" on public.%I for all to anon, authenticated using (true) with check (true)', tbl);
+--   end loop;
+-- end $$;
+`;
+
+export const SUPABASE_LOCKDOWN_RLS_SQL = `-- Suqomuqo Enterprises Ltd — Authenticated-Only RLS Lockdown
+-- Run this AFTER creating your Admin user in Supabase → Authentication → Users → Add User
+-- and confirming you can sign in to the Admin Section of the app.
+
+revoke all on table
+  public.company_settings,
+  public.properties,
+  public.container_owners,
+  public.tenants,
+  public.rent_payments
+from anon;
+
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on table
+  public.company_settings,
+  public.properties,
+  public.container_owners,
+  public.tenants,
+  public.rent_payments
+to authenticated;
+
+do $$
+declare
+  tbl text;
+begin
+  foreach tbl in array array['company_settings', 'properties', 'container_owners', 'tenants', 'rent_payments'] loop
+    execute format('alter table public.%I enable row level security', tbl);
+    execute format('drop policy if exists "suqomuqo_app_access" on public.%I', tbl);
+    execute format('drop policy if exists "suqomuqo_admin_only" on public.%I', tbl);
+    execute format(
+      'create policy "suqomuqo_admin_only" on public.%I for all to authenticated using (auth.role() = ''authenticated'') with check (auth.role() = ''authenticated'')',
+      tbl
+    );
+  end loop;
+end $$;
 `;

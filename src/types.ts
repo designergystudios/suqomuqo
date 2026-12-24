@@ -81,4 +81,5 @@ export type ActiveView =
   | 'properties'
   | 'receipts'
   | 'reports'
-  | 'settings';
+  | 'settings'
+  | 'admin';
