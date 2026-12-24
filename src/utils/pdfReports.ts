@@ -52,6 +52,8 @@ function addPageFooters(doc: jsPDF, companyName: string, footerNote: string): vo
   }
 }
 
+const LANDLORD_SIGNATORY_NAME = 'William.R.McTough';
+
 function renderOwnerStatementPages(
   doc: jsPDF,
   owner: ContainerOwner,
@@ -64,21 +66,20 @@ function renderOwnerStatementPages(
     doc.addPage('a4', 'portrait');
   }
 
-  const pageW = doc.internal.pageSize.getWidth();
-  const pageH = doc.internal.pageSize.getHeight();
-  const marginX = 14;
-  const contentW = pageW - marginX * 2;
+  const pageW = doc.internal.pageSize.getWidth(); // 210mm
+  const pageH = doc.internal.pageSize.getHeight(); // 297mm
+  const marginX = 12;
+  const contentW = pageW - marginX * 2; // 186mm
+  const maxBodyBottomY = pageH - 49; // Reserve bottom 49mm strictly for signing block + footer
 
   const ledger = computeOwnerYearLedger(owner, year, state.payments);
   const allYears = computeOwnerAllYearsSummary(owner, state.availableYears, state.payments);
-  const ownerReceipts: RentPayment[] = Object.values(state.payments)
-    .filter(
-      (p) =>
-        p.ownerId === owner.id &&
-        p.year === year &&
-        (p.paidAmount > 0 || p.mpesaCode.trim() !== '')
-    )
-    .sort((a, b) => a.monthIndex - b.monthIndex);
+  const ownerReceiptsCount = Object.values(state.payments).filter(
+    (p) =>
+      p.ownerId === owner.id &&
+      p.year === year &&
+      (p.paidAmount > 0 || p.mpesaCode.trim() !== '')
+  ).length;
 
   const agreementTitle = property?.customTermsTitle || state.agreementTitle;
   const agreementTerms =
@@ -86,54 +87,50 @@ function renderOwnerStatementPages(
       ? property.customTerms
       : state.agreementTerms;
 
-  // Top Header Band
+  // 1. Compact Header Band (20mm)
   doc.setFillColor(...PRIMARY_GREEN);
-  doc.rect(0, 0, pageW, 24, 'F');
+  doc.rect(0, 0, pageW, 20, 'F');
 
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13.5);
-  doc.text(state.companyName.toUpperCase(), marginX, 10);
+  doc.setFontSize(12.5);
+  doc.text(state.companyName.toUpperCase(), marginX, 8.5);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
+  doc.setFontSize(7.8);
   doc.text(
     `${(property?.name || 'PROPERTY').toUpperCase()}  ·  ${year} RENT PAYMENT COLLECTION STATEMENT`,
     marginX,
-    16.5
+    14.5
   );
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.5);
-  doc.text(`PAYBILL: ${owner.paybill || '—'}`, pageW - marginX, 10, { align: 'right' });
+  doc.setFontSize(7.8);
+  doc.text(`PAYBILL: ${owner.paybill || '—'}`, pageW - marginX, 8.5, { align: 'right' });
   doc.setFont('helvetica', 'normal');
-  doc.text(`ACCOUNT NO: ${owner.accountNo || '—'}`, pageW - marginX, 16.5, { align: 'right' });
+  doc.text(`ACCOUNT NO: ${owner.accountNo || '—'}`, pageW - marginX, 14.5, { align: 'right' });
 
-  let y = 30;
+  let y = 23.5;
 
-  // Owner Details Box
+  // 2. Compact Owner Details Box (~16mm)
   autoTable(doc, {
     startY: y,
-    margin: { left: marginX, right: marginX },
+    margin: { left: marginX, right: marginX, bottom: 14 },
     theme: 'grid',
+    pageBreak: 'avoid',
     styles: {
-      fontSize: 8.5,
-      cellPadding: 2.8,
+      fontSize: 7.4,
+      cellPadding: 1.5,
       textColor: DARK_SLATE,
       lineColor: BORDER_COLOR,
-      lineWidth: 0.25,
-    },
-    headStyles: {
-      fillColor: LIGHT_BG,
-      textColor: DARK_SLATE,
-      fontStyle: 'bold',
+      lineWidth: 0.2,
     },
     body: [
       [
-        { content: 'CONTAINER OWNER', styles: { fontStyle: 'bold', fillColor: LIGHT_BG, cellWidth: 36 } },
-        { content: `${owner.name} (Slot #${owner.slotNumber})`, styles: { fontStyle: 'bold' } },
-        { content: 'UNITS', styles: { fontStyle: 'bold', fillColor: LIGHT_BG, cellWidth: 22 } },
-        { content: owner.tenants.length > 0 ? `${owner.tenants.length}` : '—', styles: { cellWidth: 24, halign: 'center' } },
+        { content: 'OWNER', styles: { fontStyle: 'bold', fillColor: LIGHT_BG, cellWidth: 24 } },
+        { content: `${owner.name}  (Slot #${owner.slotNumber})`, styles: { fontStyle: 'bold' } },
+        { content: 'UNITS', styles: { fontStyle: 'bold', fillColor: LIGHT_BG, cellWidth: 16 } },
+        { content: owner.tenants.length > 0 ? `${owner.tenants.length}` : '—', styles: { cellWidth: 20, halign: 'center' } },
       ],
       [
         { content: 'TEL / PHONE', styles: { fontStyle: 'bold', fillColor: LIGHT_BG } },
@@ -142,118 +139,147 @@ function renderOwnerStatementPages(
         { content: owner.status, styles: { halign: 'center' } },
       ],
       [
-        { content: 'PROPERTY / SIZE', styles: { fontStyle: 'bold', fillColor: LIGHT_BG } },
-        { content: `${property?.name || 'Property'} · ${owner.containerSize}` },
+        { content: 'PROPERTY', styles: { fontStyle: 'bold', fillColor: LIGHT_BG } },
+        { content: `${property?.name || 'Property'} · ${owner.containerSize} · ${owner.billingCycle}` },
         { content: 'RATE / MO', styles: { fontStyle: 'bold', fillColor: LIGHT_BG } },
         { content: formatKsh(owner.monthlyRate), styles: { halign: 'right' } },
       ],
     ],
   });
 
-  y = getLastAutoTableY(doc, y + 20) + 4;
+  y = getLastAutoTableY(doc, y + 16) + 2.5;
 
-  // Tenants Table (if any)
+  // 3. Compact 2-Column Tenants Grid (strictly capped height so even 10+ tenants stay on 1 page)
   if (owner.tenants.length > 0) {
+    const MAX_TENANT_ROWS = 3; // Up to 6 tenants shown in 2 columns; overflow summarized inline
+    const tenantLabels = owner.tenants.map((t, idx) => {
+      const slot = t.unitLabel || `Tenant ${idx + 1}`;
+      const nm = t.name?.trim() || 'Unnamed';
+      const ph = t.phone?.trim() ? ` · ${t.phone.trim()}` : '';
+      return `${slot}: ${nm}${ph}`;
+    });
+    const maxSlots = MAX_TENANT_ROWS * 2;
+    const shown = tenantLabels.slice(0, maxSlots);
+    const extraCount = tenantLabels.length - shown.length;
+    const pairs: string[][] = [];
+    for (let i = 0; i < shown.length; i += 2) {
+      const left = shown[i];
+      let right = shown[i + 1] || '';
+      if (i + 2 >= shown.length && extraCount > 0) {
+        right = right ? `${right}  (+${extraCount} more)` : `+${extraCount} more tenant(s)`;
+      }
+      pairs.push([left, right]);
+    }
+
     autoTable(doc, {
       startY: y,
-      margin: { left: marginX, right: marginX },
+      margin: { left: marginX, right: marginX, bottom: 14 },
       theme: 'grid',
+      pageBreak: 'avoid',
       styles: {
-        fontSize: 7.8,
-        cellPadding: 2,
+        fontSize: 6.5,
+        cellPadding: 1.2,
         textColor: DARK_SLATE,
         lineColor: BORDER_COLOR,
         lineWidth: 0.2,
+        overflow: 'ellipsize',
       },
       headStyles: {
         fillColor: LIGHT_BG,
         textColor: MUTED_SLATE,
         fontStyle: 'bold',
-        fontSize: 7.2,
+        fontSize: 6.3,
+        cellPadding: 1.1,
       },
-      head: [['UNIT / SLOT', 'TENANT NAME', 'PHONE NUMBER', 'TRADE / STALL']],
-      body: owner.tenants.map((t, idx) => [
-        t.unitLabel || `Tenant ${idx + 1}`,
-        t.name || '—',
-        t.phone || '—',
-        t.businessType || '—',
-      ]),
+      head: [[`TENANT SLOTS (${owner.tenants.length})`, 'TENANT NAME & PHONE']],
+      body: pairs,
     });
-    y = getLastAutoTableY(doc, y + 12) + 4;
+    y = getLastAutoTableY(doc, y + 10) + 2.8;
   }
 
-  // Year KPI Summary Strip (4 boxes)
-  const kpiGap = 3;
+  // 4. Compact KPI Summary Strip (11.5mm)
+  const kpiGap = 2.5;
   const kpiW = (contentW - kpiGap * 3) / 4;
   const kpis = [
     { label: `${year} EXPECTED`, value: formatKsh(ledger.totalExpected), color: DARK_SLATE },
     { label: `${year} PAID`, value: formatKsh(ledger.totalPaid), color: GREEN_TEXT },
     {
       label: ledger.netBalance < 0 ? `${year} ADVANCE CR` : `${year} ARREARS`,
-      value: ledger.netBalance < 0 ? `+${formatKsh(Math.abs(ledger.netBalance))}` : formatKsh(ledger.totalArrears),
+      value:
+        ledger.netBalance < 0
+          ? `+${formatKsh(Math.abs(ledger.netBalance))}`
+          : formatKsh(ledger.totalArrears),
       color: ledger.totalArrears > 0 ? RED_TEXT : GREEN_TEXT,
     },
-    { label: 'COLLECTION RATE', value: `${ledger.collectionRate.toFixed(1)}%`, color: DARK_SLATE },
+    {
+      label: 'COLLECTION / RECEIPTS',
+      value: `${ledger.collectionRate.toFixed(1)}% (${ownerReceiptsCount})`,
+      color: DARK_SLATE,
+    },
   ];
 
   kpis.forEach((k, idx) => {
     const x = marginX + idx * (kpiW + kpiGap);
     doc.setFillColor(...LIGHT_BG);
     doc.setDrawColor(...BORDER_COLOR);
-    doc.setLineWidth(0.25);
-    doc.roundedRect(x, y, kpiW, 14, 1.5, 1.5, 'FD');
+    doc.setLineWidth(0.2);
+    doc.roundedRect(x, y, kpiW, 11.5, 1.2, 1.2, 'FD');
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(6.5);
+    doc.setFontSize(5.8);
     doc.setTextColor(...MUTED_SLATE);
-    doc.text(k.label, x + 3, y + 4.8);
+    doc.text(k.label, x + 2.6, y + 4);
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9.5);
+    doc.setFontSize(8.5);
     doc.setTextColor(...k.color);
-    doc.text(k.value, x + 3, y + 11);
+    doc.text(k.value, x + 2.6, y + 9.2);
   });
 
-  y += 18;
+  y += 15;
 
-  // 12-Month Breakdown Table
+  // 5. 12-Month Breakdown Table (with M-Pesa Receipt Code, Date Paid, Method & Notes embedded)
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.5);
+  doc.setFontSize(7.8);
   doc.setTextColor(...DARK_SLATE);
-  doc.text(`Monthly Rent Payment Breakdown — ${year}`, marginX, y);
-  y += 2;
+  doc.text(`Monthly Rent Breakdown & M-Pesa Receipts — ${year}`, marginX, y);
+  y += 1.8;
 
   autoTable(doc, {
     startY: y,
-    margin: { left: marginX, right: marginX, bottom: 16 },
+    margin: { left: marginX, right: marginX, bottom: 14 },
     theme: 'grid',
+    pageBreak: 'avoid',
     styles: {
-      fontSize: 7.6,
-      cellPadding: 2.1,
+      fontSize: 6.7,
+      cellPadding: 1.45,
       textColor: DARK_SLATE,
       lineColor: BORDER_COLOR,
       lineWidth: 0.2,
+      overflow: 'ellipsize',
     },
     headStyles: {
       fillColor: PRIMARY_GREEN,
       textColor: [255, 255, 255],
       fontStyle: 'bold',
-      fontSize: 7.2,
+      fontSize: 6.4,
+      cellPadding: 1.55,
     },
     alternateRowStyles: {
       fillColor: [250, 251, 252],
     },
     columnStyles: {
-      0: { cellWidth: 22, fontStyle: 'bold' },
-      1: { cellWidth: 10, halign: 'center' },
-      2: { cellWidth: 23, halign: 'right' },
-      3: { cellWidth: 23, halign: 'right' },
-      4: { cellWidth: 24, halign: 'right' },
-      5: { cellWidth: 28, font: 'courier' },
-      6: { cellWidth: 22, halign: 'center' },
-      7: { cellWidth: 'auto' },
+      0: { cellWidth: 20, fontStyle: 'bold' },
+      1: { cellWidth: 9, halign: 'center' },
+      2: { cellWidth: 20, halign: 'right' },
+      3: { cellWidth: 20, halign: 'right' },
+      4: { cellWidth: 21, halign: 'right' },
+      5: { cellWidth: 27, font: 'courier', fontStyle: 'bold' },
+      6: { cellWidth: 19, halign: 'center' },
+      7: { cellWidth: 17, halign: 'center' },
+      8: { cellWidth: 'auto' },
     },
-    head: [['MONTH', 'QTR', 'EXPECTED', 'PAID', 'ARREARS', 'MPESA RECEIPT', 'DATE PAID', 'NOTES']],
+    head: [['MONTH', 'QTR', 'EXPECTED', 'PAID', 'ARREARS', 'MPESA RECEIPT', 'DATE PAID', 'METHOD', 'NOTES']],
     body: ledger.rows.map((r) => [
       r.monthName,
       r.quarterId,
@@ -266,10 +292,11 @@ function renderOwnerStatementPages(
         : 'Ksh 0',
       r.mpesaCode || '—',
       r.paymentDate || '—',
-      r.notes || '',
+      r.paidAmount > 0 || r.mpesaCode ? r.paymentMethod : '—',
+      r.notes ? r.notes.slice(0, 32) : '',
     ]),
     foot: [[
-      `TOTAL (${year})`,
+      `TOTAL ${year}`,
       '',
       formatKsh(ledger.totalExpected),
       formatKsh(ledger.totalPaid),
@@ -278,7 +305,8 @@ function renderOwnerStatementPages(
         : ledger.netBalance < 0
         ? `+${formatKsh(Math.abs(ledger.netBalance))} cr`
         : 'Ksh 0',
-      `${ownerReceipts.length} receipt${ownerReceipts.length === 1 ? '' : 's'}`,
+      `${ownerReceiptsCount} receipt${ownerReceiptsCount === 1 ? '' : 's'}`,
+      '',
       '',
       `${ledger.paidMonths} paid / ${ledger.unpaidMonths} unpaid`,
     ]],
@@ -286,7 +314,8 @@ function renderOwnerStatementPages(
       fillColor: [226, 232, 240],
       textColor: DARK_SLATE,
       fontStyle: 'bold',
-      fontSize: 7.4,
+      fontSize: 6.6,
+      cellPadding: 1.5,
     },
     didParseCell: (data) => {
       if (data.section === 'body' && data.column.index === 4) {
@@ -301,169 +330,146 @@ function renderOwnerStatementPages(
     },
   });
 
-  y = getLastAutoTableY(doc, y + 70) + 5;
+  y = getLastAutoTableY(doc, y + 66) + 3.8;
 
-  // Attached Payment Receipts Summary Table
-  if (y > pageH - 65) {
-    doc.addPage('a4', 'portrait');
-    y = 18;
-  }
-
+  // 6. Compact Horizontal Multi-Year Summary (all years fit in ~22mm height)
+  const yearsShown = state.availableYears.slice(-6); // Cap to last 6 years for tidy single-page columns
+  const yearSummaries = yearsShown.map((yr) => computeOwnerYearLedger(owner, yr, state.payments));
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.5);
-  doc.setTextColor(...DARK_SLATE);
-  doc.text(`Payment Receipts Recorded (${year}) — ${ownerReceipts.length} Receipt${ownerReceipts.length === 1 ? '' : 's'}`, marginX, y);
-  y += 2;
-
-  if (ownerReceipts.length === 0) {
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.8);
-    doc.setTextColor(...MUTED_SLATE);
-    doc.text('No payment receipts have been recorded for this year yet.', marginX, y + 4);
-    y += 9;
-  } else {
-    autoTable(doc, {
-      startY: y,
-      margin: { left: marginX, right: marginX, bottom: 16 },
-      theme: 'grid',
-      styles: {
-        fontSize: 7.5,
-        cellPadding: 2,
-        textColor: DARK_SLATE,
-        lineColor: BORDER_COLOR,
-        lineWidth: 0.2,
-      },
-      headStyles: {
-        fillColor: LIGHT_BG,
-        textColor: DARK_SLATE,
-        fontStyle: 'bold',
-        fontSize: 7.1,
-      },
-      columnStyles: {
-        0: { font: 'courier', fontStyle: 'bold' },
-        4: { halign: 'right', textColor: GREEN_TEXT, fontStyle: 'bold' },
-      },
-      head: [['RECEIPT CODE', 'PERIOD', 'DATE PAID', 'METHOD', 'AMOUNT PAID', 'NOTES']],
-      body: ownerReceipts.map((p) => [
-        p.mpesaCode || 'No Code',
-        `${MONTH_SHORT[p.monthIndex]} ${p.year}`,
-        p.paymentDate || '—',
-        p.paymentMethod,
-        formatKsh(p.paidAmount),
-        p.notes || '—',
-      ]),
-    });
-    y = getLastAutoTableY(doc, y + 20) + 5;
-  }
-
-  // Multi-Year Backdated Summary Table
-  if (y > pageH - 58) {
-    doc.addPage('a4', 'portrait');
-    y = 18;
-  }
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.2);
+  doc.setFontSize(7.4);
   doc.setTextColor(...DARK_SLATE);
   doc.text(
-    `Multi-Year Backdated Summary (${state.availableYears[0]} – ${state.availableYears[state.availableYears.length - 1]})`,
+    `Backdated Multi-Year Summary (${yearsShown[0]} – ${yearsShown[yearsShown.length - 1]})`,
     marginX,
     y
   );
-  y += 2;
+  y += 1.6;
 
   autoTable(doc, {
     startY: y,
-    margin: { left: marginX, right: marginX, bottom: 16 },
+    margin: { left: marginX, right: marginX, bottom: 14 },
     theme: 'grid',
+    pageBreak: 'avoid',
     styles: {
-      fontSize: 7.4,
-      cellPadding: 1.9,
+      fontSize: 6.4,
+      cellPadding: 1.2,
       lineColor: BORDER_COLOR,
       lineWidth: 0.2,
+      halign: 'right',
     },
     headStyles: {
       fillColor: LIGHT_BG,
       textColor: DARK_SLATE,
       fontStyle: 'bold',
-      fontSize: 7,
-    },
-    head: [['YEAR', 'EXPECTED', 'PAID', 'ARREARS / CR', 'COLLECTION %']],
-    body: state.availableYears.map((yr) => {
-      const s = computeOwnerYearLedger(owner, yr, state.payments);
-      return [
-        String(yr),
-        formatKsh(s.totalExpected),
-        formatKsh(s.totalPaid),
-        s.netBalance < 0 ? `+${formatKsh(Math.abs(s.netBalance))} cr` : formatKsh(s.totalArrears),
-        `${s.collectionRate.toFixed(1)}%`,
-      ];
-    }),
-    foot: [[
-      'ALL YEARS',
-      formatKsh(allYears.totalExpected),
-      formatKsh(allYears.totalPaid),
-      allYears.netBalance < 0
-        ? `+${formatKsh(Math.abs(allYears.netBalance))} cr`
-        : formatKsh(allYears.totalArrears),
-      `${allYears.collectionRate.toFixed(1)}%`,
-    ]],
-    footStyles: {
-      fillColor: [226, 232, 240],
-      textColor: DARK_SLATE,
-      fontStyle: 'bold',
-      fontSize: 7.2,
+      fontSize: 6.4,
+      halign: 'right',
+      cellPadding: 1.2,
     },
     columnStyles: {
-      1: { halign: 'right' },
-      2: { halign: 'right', textColor: GREEN_TEXT },
-      3: { halign: 'right' },
-      4: { halign: 'right' },
+      0: { halign: 'left', fontStyle: 'bold', fillColor: LIGHT_BG, cellWidth: 22 },
+    },
+    head: [['METRIC', ...yearsShown.map(String), 'ALL YEARS']],
+    body: [
+      ['Expected', ...yearSummaries.map((s) => formatKsh(s.totalExpected)), formatKsh(allYears.totalExpected)],
+      [
+        'Paid',
+        ...yearSummaries.map((s) => formatKsh(s.totalPaid)),
+        formatKsh(allYears.totalPaid),
+      ],
+      [
+        'Arrears / Cr',
+        ...yearSummaries.map((s) =>
+          s.netBalance < 0 ? `+${formatKsh(Math.abs(s.netBalance))} cr` : formatKsh(s.totalArrears)
+        ),
+        allYears.netBalance < 0
+          ? `+${formatKsh(Math.abs(allYears.netBalance))} cr`
+          : formatKsh(allYears.totalArrears),
+      ],
+      [
+        'Rate %',
+        ...yearSummaries.map((s) => `${s.collectionRate.toFixed(1)}%`),
+        `${allYears.collectionRate.toFixed(1)}%`,
+      ],
+    ],
+    didParseCell: (data) => {
+      if (data.section === 'head' && data.column.index === 0) {
+        data.cell.styles.halign = 'left';
+      }
+      if (data.section === 'body' && data.row.index === 1 && data.column.index > 0) {
+        data.cell.styles.textColor = GREEN_TEXT;
+        data.cell.styles.fontStyle = 'bold';
+      }
     },
   });
 
-  y = getLastAutoTableY(doc, y + 24) + 6;
+  y = getLastAutoTableY(doc, y + 22) + 4;
 
-  // Terms & Conditions + Signatures
-  if (y > pageH - 48) {
-    doc.addPage('a4', 'portrait');
-    y = 18;
-  }
-
+  // 7. Compact Terms & Conditions (clamped strictly above signing block)
   doc.setDrawColor(...BORDER_COLOR);
-  doc.setLineWidth(0.3);
-  doc.line(marginX, y - 2, pageW - marginX, y - 2);
+  doc.setLineWidth(0.25);
+  doc.line(marginX, y - 1.5, pageW - marginX, y - 1.5);
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.5);
+  doc.setFontSize(7.6);
   doc.setTextColor(...DARK_SLATE);
-  doc.text(agreementTitle, marginX, y + 2.5);
-  y += 6.5;
+  doc.text(agreementTitle, marginX, y + 2);
+  y += 5;
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.6);
-  agreementTerms.forEach((term, idx) => {
-    const lines = doc.splitTextToSize(`${idx + 1}. ${term}`, contentW);
+  doc.setFontSize(6.9);
+  for (let idx = 0; idx < agreementTerms.length; idx++) {
+    const lines = doc.splitTextToSize(`${idx + 1}. ${agreementTerms[idx]}`, contentW);
+    if (y + lines.length * 3.1 > maxBodyBottomY - 2) {
+      break; // Guarantee terms never push the signing block onto page 2
+    }
     doc.text(lines, marginX, y);
-    y += lines.length * 3.8;
-  });
+    y += lines.length * 3.1 + 0.5;
+  }
 
-  y += 8;
-  const sigW = (contentW - 18) / 2;
+  // 8. Fixed Bottom Signing Block (always on Page 1, crisp pen space)
+  const sigLineY = Math.min(261, Math.max(y + 12, 250));
+  const sigW = (contentW - 20) / 2;
+  const rightX = marginX + sigW + 20;
+
   doc.setDrawColor(...DARK_SLATE);
   doc.setLineWidth(0.3);
-  doc.line(marginX, y, marginX + sigW, y);
-  doc.line(marginX + sigW + 18, y, pageW - marginX, y);
+  doc.line(marginX, sigLineY, marginX + sigW, sigLineY);
+  doc.line(rightX, sigLineY, pageW - marginX, sigLineY);
 
+  // Left: Landlord signing details
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(6.9);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text(`Landlord Signature / Date`, marginX, sigLineY + 3.8);
+  doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.2);
+  doc.text(`Landlord's Name: ${LANDLORD_SIGNATORY_NAME}`, marginX, sigLineY + 8.5);
+  doc.text(`Tel No: _______________________________`, marginX, sigLineY + 13.5);
+  doc.setFontSize(6.5);
   doc.setTextColor(...MUTED_SLATE);
-  doc.text(`Landlord (${state.companyName}) / Date`, marginX, y + 3.8);
-  doc.text(`Container Owner (${owner.name}) / Date`, marginX + sigW + 18, y + 3.8);
+  doc.text(state.companyName, marginX, sigLineY + 18);
+
+  // Right: Container Owner signing details
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(6.9);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text(`Container Owner Signature / Date`, rightX, sigLineY + 3.8);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.2);
+  doc.text(`Owner's Name: ${owner.name}`, rightX, sigLineY + 8.5);
+  doc.text(
+    `Tel No: ${owner.phone?.trim() || '_______________________________'}`,
+    rightX,
+    sigLineY + 13.5
+  );
+  doc.setFontSize(6.5);
+  doc.setTextColor(...MUTED_SLATE);
+  doc.text(`${property?.name || 'Property'} · Slot #${owner.slotNumber}`, rightX, sigLineY + 18);
 }
 
 /**
- * Generates & downloads a single container owner's annual & monthly breakdown PDF statement
- * with attached M-Pesa payment receipts and Terms & Conditions.
+ * Generates & downloads a single container owner's statement PDF — STRICTLY 1 A4 page —
+ * with embedded M-Pesa receipts, multi-year summary, Terms & Conditions, and signing block.
  */
 export function downloadOwnerLedgerPdf(
   owner: ContainerOwner,
@@ -482,8 +488,8 @@ export function downloadOwnerLedgerPdf(
 }
 
 /**
- * Generates & downloads a single combined multi-page PDF packet containing statements
- * for ALL selected container owners (each owner starts on a fresh page with their receipts & terms).
+ * Generates & downloads a combined PDF packet containing ALL selected container owners —
+ * STRICTLY 1 single A4 page per owner (ready for duplex/single-sheet printing and filing).
  */
 export function downloadAllOwnersBatchPdf(
   owners: ContainerOwner[],

@@ -35,7 +35,7 @@ create table if not exists public.company_settings (
   currency text not null default 'Ksh',
   agreement_title text not null default 'Agreement Entered Between Landlord and Container Owner',
   agreement_terms jsonb not null default '[]'::jsonb,
-  available_years integer[] not null default array[2023, 2024, 2025, 2026],
+  available_years integer[] not null default array[2021, 2022, 2023, 2024, 2025, 2026],
   updated_at timestamptz not null default now()
 );
 
@@ -130,12 +130,12 @@ values
     'Asembo',
     '',
     '',
-    10000,
+    0,
     'Monthly',
     'Commercial unit / shop',
     null,
     null,
-    'Separate hardware premises and tenant stalls.'
+    '5-year rent schedule (June 2021 – June 2026, due on the 1st of every month) from ASEMBO_RENT4_117276ae.pdf.'
   )
 on conflict (id) do nothing;
 
@@ -143,6 +143,12 @@ on conflict (id) do nothing;
 insert into public.container_owners (id, property_id, slot_number, name, phone, paybill, account_no, monthly_rate, billing_cycle, container_size, status, notes)
 values
 ${riatSeedRows}
+on conflict (id) do nothing;
+
+-- Seed Asembo Hardware main premises account (no fabricated payments or amounts)
+insert into public.container_owners (id, property_id, slot_number, name, phone, paybill, account_no, monthly_rate, billing_cycle, container_size, status, notes)
+values
+  ('owner-asembo-hardware-main', 'prop-asembo-hardware', 1, 'Asembo Hardware', '', '', '', 0, 'Monthly', 'Commercial unit / shop', 'Active', '5-year rent due-date schedule imported from ASEMBO_RENT4_117276ae.pdf (June 2021 – June 2026, due on the 1st of each month; June 1, 2023 highlighted).')
 on conflict (id) do nothing;
 
 -- Seed tenant slots for owners with unit counts specified in the sheet
@@ -153,7 +159,7 @@ on conflict (id) do nothing;
 
 -- Seed default company settings row
 insert into public.company_settings (id, company_name, default_paybill, currency, available_years)
-values ('default', 'Suqomuqo Enterprises Ltd', '${RIAT_MARKET_PAYBILL}', 'Ksh', array[2023, 2024, 2025, 2026])
+values ('default', 'Suqomuqo Enterprises Ltd', '${RIAT_MARKET_PAYBILL}', 'Ksh', array[2021, 2022, 2023, 2024, 2025, 2026])
 on conflict (id) do nothing;
 
 -- Enable Supabase Realtime replication for all 5 tables (required for the live green sync light)

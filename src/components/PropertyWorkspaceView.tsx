@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   Edit2,
@@ -11,6 +11,7 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  downloadAllOwnersBatchPdf,
   downloadMasterLedgerPdf,
   downloadOwnerLedgerPdf,
 } from '../utils/pdfReports';
@@ -23,6 +24,8 @@ import {
   normalizeMpesaCode,
 } from '../utils/format';
 import { LedgerView } from './LedgerView';
+import { AsemboScheduleView } from './AsemboScheduleView';
+import { ASEMBO_PROPERTY_ID } from '../data/asemboHardwareSchedule';
 
 interface PropertyWorkspaceViewProps {
   property: Property;
@@ -40,9 +43,10 @@ interface PropertyWorkspaceViewProps {
   onUpsertPayment: (payment: RentPayment) => void;
   onBatchUpsertPayments: (payments: RentPayment[]) => void;
   onOpenPropertiesManager: () => void;
+  onInitializeAsemboOwner?: () => ContainerOwner;
 }
 
-type PropertyTab = 'owners' | 'ledger' | 'receipts' | 'terms';
+type PropertyTab = 'schedule' | 'owners' | 'ledger' | 'receipts' | 'terms';
 
 export const PropertyWorkspaceView: React.FC<PropertyWorkspaceViewProps> = ({
   property,
@@ -60,10 +64,17 @@ export const PropertyWorkspaceView: React.FC<PropertyWorkspaceViewProps> = ({
   onUpsertPayment,
   onBatchUpsertPayments,
   onOpenPropertiesManager,
+  onInitializeAsemboOwner,
 }) => {
-  const [activeTab, setActiveTab] = useState<PropertyTab>('owners');
+  const isAsembo = property.id === ASEMBO_PROPERTY_ID;
+  const [activeTab, setActiveTab] = useState<PropertyTab>(isAsembo ? 'schedule' : 'owners');
   const [search, setSearch] = useState('');
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setActiveTab(property.id === ASEMBO_PROPERTY_ID ? 'schedule' : 'owners');
+    setSearch('');
+  }, [property.id]);
 
   const propertyOwners = useMemo(() => {
     return state.owners
@@ -169,21 +180,29 @@ export const PropertyWorkspaceView: React.FC<PropertyWorkspaceViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-0.5 p-0.5 bg-slate-200/70 rounded-lg">
-            {state.availableYears.map((yr) => (
-              <button
-                key={yr}
-                type="button"
-                onClick={() => onSelectYear(yr)}
-                className={`px-2.5 py-1.5 text-xs font-mono tabular-nums font-medium rounded-md transition-colors whitespace-nowrap ${
-                  yr === selectedYear
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {yr}
-              </button>
-            ))}
+          <div className="flex items-center gap-0.5 p-0.5 bg-slate-200/70 rounded-lg overflow-x-auto max-w-full">
+            {Array.from(
+              new Set(
+                isAsembo
+                  ? [2021, 2022, ...state.availableYears]
+                  : state.availableYears
+              )
+            )
+              .sort((a, b) => a - b)
+              .map((yr) => (
+                <button
+                  key={yr}
+                  type="button"
+                  onClick={() => onSelectYear(yr)}
+                  className={`px-2.5 py-1.5 text-xs font-mono tabular-nums font-medium rounded-md transition-colors whitespace-nowrap ${
+                    yr === selectedYear
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {yr}
+                </button>
+              ))}
           </div>
 
           <button
@@ -198,8 +217,27 @@ export const PropertyWorkspaceView: React.FC<PropertyWorkspaceViewProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg whitespace-nowrap"
           >
             <FileDown className="w-3.5 h-3.5" />
-            PDF Report
+            Ledger PDF
           </button>
+
+          {propertyOwners.length > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                downloadAllOwnersBatchPdf(
+                  propertyOwners,
+                  state,
+                  selectedYear,
+                  property.name
+                )
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[#14532D] bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg whitespace-nowrap"
+              title={`Download ${propertyOwners.length} strictly 1-page owner statements/contracts with terms & signing space`}
+            >
+              <FileDown className="w-3.5 h-3.5" />
+              All {propertyOwners.length} Owner Contracts ({propertyOwners.length}p)
+            </button>
+          )}
 
           <button
             type="button"
@@ -265,10 +303,13 @@ export const PropertyWorkspaceView: React.FC<PropertyWorkspaceViewProps> = ({
       <div className="no-print border-b border-slate-200 flex items-center gap-6 overflow-x-auto">
         {(
           [
-            { id: 'owners', label: `Owners (${propertyOwners.length})` },
-            { id: 'ledger', label: 'Rent Ledger' },
-            { id: 'receipts', label: `M-Pesa Receipts (${propertyReceipts.length})` },
-            { id: 'terms', label: 'Terms & Details' },
+            ...(isAsembo
+              ? [{ id: 'schedule' as PropertyTab, label: '5-Year Schedule (2021–2026)' }]
+              : []),
+            { id: 'owners' as PropertyTab, label: `Owners (${propertyOwners.length})` },
+            { id: 'ledger' as PropertyTab, label: 'Rent Ledger' },
+            { id: 'receipts' as PropertyTab, label: `M-Pesa Receipts (${propertyReceipts.length})` },
+            { id: 'terms' as PropertyTab, label: 'Terms & Details' },
           ] as { id: PropertyTab; label: string }[]
         ).map((tab) => {
           const active = activeTab === tab.id;
@@ -288,6 +329,25 @@ export const PropertyWorkspaceView: React.FC<PropertyWorkspaceViewProps> = ({
           );
         })}
       </div>
+
+      {/* Tab 0 (Asembo Hardware): 5-Year Schedule & Payment List */}
+      {isAsembo && activeTab === 'schedule' && (
+        <AsemboScheduleView
+          owners={propertyOwners}
+          payments={state.payments}
+          selectedOwnerId={activeLedgerOwnerId}
+          onSelectOwner={onSelectOwner}
+          onInitializeMainOwner={() => {
+            if (onInitializeAsemboOwner) {
+              return onInitializeAsemboOwner();
+            }
+            onAddOwner(property.id);
+            return propertyOwners[0];
+          }}
+          onUpsertPayment={onUpsertPayment}
+          onEditOwner={onEditOwner}
+        />
+      )}
 
       {/* Tab 1: Owners strictly for THIS property */}
       {activeTab === 'owners' && (

@@ -10,6 +10,7 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  downloadAllOwnersBatchPdf,
   downloadMasterLedgerPdf,
   downloadOwnerLedgerPdf,
 } from '../utils/pdfReports';
@@ -148,6 +149,21 @@ export const OwnersView: React.FC<OwnersViewProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => {
+              const label =
+                propertyFilter === 'all'
+                  ? 'All Properties'
+                  : propsById.get(propertyFilter)?.name || 'Property';
+              downloadAllOwnersBatchPdf(filtered, state, selectedYear, label);
+            }}
+            disabled={filtered.length === 0}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#166534] hover:bg-[#14532D] rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
+          >
+            <FileDown className="w-3.5 h-3.5" />
+            All Owner Contracts ({filtered.length} Pages)
+          </button>
+          <button
+            type="button"
             onClick={() =>
               downloadMasterLedgerPdf(state, {
                 propertyId: propertyFilter,
@@ -158,7 +174,7 @@ export const OwnersView: React.FC<OwnersViewProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
           >
             <FileDown className="w-3.5 h-3.5" />
-            Download PDF
+            Summary PDF
           </button>
           <button
             type="button"

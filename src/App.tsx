@@ -22,6 +22,7 @@ import {
   RentPayment,
 } from './types';
 import {
+  buildAsemboMainOwner,
   createInitialState,
   loadState,
   saveState,
@@ -576,7 +577,7 @@ export default function App() {
   const handleImportState = (nextState: AppState) => {
     const normalized: AppState = {
       ...nextState,
-      version: 3,
+      version: 4,
       lastSavedAt: new Date().toISOString(),
     };
     stateRef.current = normalized;
@@ -590,6 +591,31 @@ export default function App() {
       setSelectedYear(normalized.availableYears[normalized.availableYears.length - 1]);
     }
     runSyncTask(() => pushFullStateToSupabase(normalized));
+  };
+
+  const handleInitializeAsemboOwner = (): ContainerOwner => {
+    const existing = stateRef.current.owners.find(
+      (o) => o.propertyId === 'prop-asembo-hardware'
+    );
+    if (existing) {
+      setSelectedOwnerId(existing.id);
+      return existing;
+    }
+    const created = buildAsemboMainOwner();
+    updateState((prev) => ({
+      ...prev,
+      owners: [...prev.owners, created],
+      availableYears: Array.from(
+        new Set([...prev.availableYears, 2021, 2022, 2023, 2024, 2025, 2026])
+      ).sort((a, b) => a - b),
+    }));
+    setSelectedOwnerId(created.id);
+    runSyncTask(async () => {
+      const ownerRes = await syncOwnerToSupabase(created);
+      if (ownerRes.error) return ownerRes;
+      return syncSettingsToSupabase(stateRef.current);
+    });
+    return created;
   };
 
   const handleResetState = () => {
@@ -909,6 +935,7 @@ export default function App() {
               onUpsertPayment={handleUpsertPayment}
               onBatchUpsertPayments={handleBatchUpsertPayments}
               onOpenPropertiesManager={() => setActiveView('properties')}
+              onInitializeAsemboOwner={handleInitializeAsemboOwner}
             />
           )}
 

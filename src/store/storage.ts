@@ -4,6 +4,10 @@ import {
   RIAT_MARKET_PAYBILL,
   RIAT_MARKET_ROSTER,
 } from '../data/riatMarketRoster';
+import {
+  ASEMBO_MAIN_OWNER_ID,
+  ASEMBO_PROPERTY_ID,
+} from '../data/asemboHardwareSchedule';
 import { generateId } from '../utils/format';
 
 export const STORAGE_KEY = 'suqomuqo_rent_manager_v1';
@@ -18,7 +22,7 @@ export const DEFAULT_AGREEMENT_TERMS: string[] = [
   'The development is temporary and three months notice shall be given on termination of agreements.',
 ];
 
-export const DEFAULT_YEARS = [2023, 2024, 2025, 2026];
+export const DEFAULT_YEARS = [2021, 2022, 2023, 2024, 2025, 2026];
 
 export function createBlankTenants(count: number): ContainerOwner['tenants'] {
   const safe = Math.max(0, Math.min(50, Math.floor(count)));
@@ -29,6 +33,26 @@ export function createBlankTenants(count: number): ContainerOwner['tenants'] {
     unitLabel: `Tenant ${i + 1}`,
     businessType: '',
   }));
+}
+
+export function buildAsemboMainOwner(now = new Date().toISOString()): ContainerOwner {
+  return {
+    id: ASEMBO_MAIN_OWNER_ID,
+    slotNumber: 1,
+    propertyId: ASEMBO_PROPERTY_ID,
+    name: 'Asembo Hardware',
+    phone: '',
+    paybill: '',
+    accountNo: '',
+    monthlyRate: 0,
+    billingCycle: 'Monthly',
+    containerSize: 'Commercial unit / shop',
+    status: 'Active',
+    tenants: [],
+    notes:
+      '5-year rent due-date schedule imported from ASEMBO_RENT4_117276ae.pdf (June 2021 – June 2026, due on the 1st of each month; June 1, 2023 highlighted). Set the monthly rent rate and log M-Pesa receipt codes per month.',
+    createdAt: now,
+  };
 }
 
 function buildRiatRosterOwners(now: string): ContainerOwner[] {
@@ -83,22 +107,23 @@ export function createInitialState(): AppState {
       createdAt: now,
     },
     {
-      id: 'prop-asembo-hardware',
+      id: ASEMBO_PROPERTY_ID,
       name: 'Asembo Hardware',
       code: 'ASEMBO',
       location: 'Asembo',
       defaultPaybill: '',
       defaultAccountNo: '',
-      defaultMonthlyRate: 10000,
+      defaultMonthlyRate: 0,
       billingCycle: 'Monthly',
       defaultContainerSize: 'Commercial unit / shop',
-      notes: 'Separate hardware premises and tenant stalls.',
+      notes:
+        '5-year rent schedule (June 2021 – June 2026, due on the 1st of every month) from ASEMBO_RENT4_117276ae.pdf.',
       createdAt: now,
     },
   ];
 
   return {
-    version: 3,
+    version: 4,
     companyName: 'Suqomuqo Enterprises Ltd',
     defaultPaybill: RIAT_MARKET_PAYBILL,
     defaultAccountNo: '',
@@ -107,7 +132,7 @@ export function createInitialState(): AppState {
     agreementTerms: DEFAULT_AGREEMENT_TERMS,
     availableYears: DEFAULT_YEARS,
     properties,
-    owners: buildRiatRosterOwners(now),
+    owners: [...buildRiatRosterOwners(now), buildAsemboMainOwner(now)],
     payments: {},
     lastSavedAt: now,
   };
@@ -123,15 +148,22 @@ export function loadState(): AppState {
     }
     const years =
       Array.isArray(parsed.availableYears) && parsed.availableYears.length > 0
-        ? Array.from(new Set(parsed.availableYears)).sort((a, b) => a - b)
+        ? Array.from(new Set([...parsed.availableYears, ...DEFAULT_YEARS])).sort((a, b) => a - b)
         : DEFAULT_YEARS;
 
     const prevVersion = typeof parsed.version === 'number' ? parsed.version : 1;
     const now = new Date().toISOString();
 
     let nextProperties = parsed.properties.map((p) => {
-      if (p.id === 'prop-asembo-hardware' && prevVersion < 2 && p.defaultAccountNo === '028000037760') {
+      if (p.id === ASEMBO_PROPERTY_ID && prevVersion < 2 && p.defaultAccountNo === '028000037760') {
         return { ...p, defaultAccountNo: '' };
+      }
+      if (p.id === ASEMBO_PROPERTY_ID && prevVersion < 4) {
+        return {
+          ...p,
+          notes:
+            '5-year rent schedule (June 2021 – June 2026, due on the 1st of every month) from ASEMBO_RENT4_117276ae.pdf.',
+        };
       }
       if (p.id === 'prop-riat-market' && prevVersion < 3) {
         return {
@@ -192,8 +224,17 @@ export function loadState(): AppState {
       }
     }
 
+    // Migrate < v4: seed the blank Asembo Hardware premises record if Asembo Hardware currently has no owners.
+    if (prevVersion < 4) {
+      const hasAsemboProp = nextProperties.some((p) => p.id === ASEMBO_PROPERTY_ID);
+      const hasAsemboOwner = nextOwners.some((o) => o.propertyId === ASEMBO_PROPERTY_ID);
+      if (hasAsemboProp && !hasAsemboOwner) {
+        nextOwners = [...nextOwners, buildAsemboMainOwner(now)];
+      }
+    }
+
     return {
-      version: 3,
+      version: 4,
       companyName: parsed.companyName || 'Suqomuqo Enterprises Ltd',
       defaultPaybill: parsed.defaultPaybill || RIAT_MARKET_PAYBILL,
       defaultAccountNo:
