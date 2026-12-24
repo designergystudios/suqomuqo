@@ -6,15 +6,32 @@ import {
   DEFAULT_YEARS,
 } from './storage';
 
-export type SyncStatus = 'local' | 'connecting' | 'syncing' | 'synced' | 'error';
+export type SyncStatus = 'local' | 'connecting' | 'syncing' | 'synced' | 'rest_only' | 'error';
+
+export interface TableCheckResult {
+  table: string;
+  ok: boolean;
+  count: number | null;
+  error: string | null;
+}
+
+export interface SyncCounts {
+  properties: number;
+  owners: number;
+  payments: number;
+}
 
 export interface SyncStatusInfo {
   status: SyncStatus;
   realtimeState: string;
+  realtimeError: string | null;
+  restOk: boolean | null;
   lastSyncedAt: string | null;
   errorMessage: string | null;
   isConfigured: boolean;
   remoteEmpty: boolean;
+  counts: SyncCounts | null;
+  diagnostics: TableCheckResult[] | null;
 }
 
 function formatSupabaseError(err: unknown): string {
@@ -49,9 +66,9 @@ function formatSupabaseError(err: unknown): string {
  */
 export async function pullStateFromSupabase(
   fallbackState: AppState
-): Promise<{ state: AppState | null; isEmpty: boolean; error: string | null }> {
+): Promise<{ state: AppState | null; isEmpty: boolean; counts: SyncCounts | null; error: string | null }> {
   if (!supabase) {
-    return { state: null, isEmpty: false, error: null };
+    return { state: null, isEmpty: false, counts: null, error: null };
   }
 
   try {
@@ -78,6 +95,7 @@ export async function pullStateFromSupabase(
       return {
         state: null,
         isEmpty: false,
+        counts: null,
         error: formatSupabaseError(firstError),
       };
     }
@@ -88,8 +106,14 @@ export async function pullStateFromSupabase(
     const remotePayments = paymentsRes.data || [];
     const remoteSettings = settingsRes.data;
 
+    const counts: SyncCounts = {
+      properties: remoteProps.length,
+      owners: remoteOwners.length,
+      payments: remotePayments.length,
+    };
+
     if (remoteProps.length === 0 && remoteOwners.length === 0) {
-      return { state: null, isEmpty: true, error: null };
+      return { state: null, isEmpty: true, counts, error: null };
     }
 
     // Group tenants by owner_id
@@ -196,14 +220,60 @@ export async function pullStateFromSupabase(
       lastSavedAt: new Date().toISOString(),
     };
 
-    return { state: merged, isEmpty: false, error: null };
+    return { state: merged, isEmpty: false, counts, error: null };
   } catch (err) {
     return {
       state: null,
       isEmpty: false,
+      counts: null,
       error: formatSupabaseError(err),
     };
   }
+}
+
+export async function runSupabaseDiagnostics(): Promise<TableCheckResult[]> {
+  if (!supabase) return [];
+  const client = supabase;
+  const tables = [
+    'company_settings',
+    'properties',
+    'container_owners',
+    'tenants',
+    'rent_payments',
+  ];
+
+  const results = await Promise.all(
+    tables.map(async (table): Promise<TableCheckResult> => {
+      try {
+        const { count, error } = await client
+          .from(table)
+          .select('*', { count: 'exact', head: true });
+        if (error) {
+          return {
+            table,
+            ok: false,
+            count: null,
+            error: formatSupabaseError(error),
+          };
+        }
+        return {
+          table,
+          ok: true,
+          count: count ?? 0,
+          error: null,
+        };
+      } catch (err) {
+        return {
+          table,
+          ok: false,
+          count: null,
+          error: formatSupabaseError(err),
+        };
+      }
+    })
+  );
+
+  return results;
 }
 
 /**

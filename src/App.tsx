@@ -43,6 +43,7 @@ import {
   deletePropertyFromSupabase,
   pullStateFromSupabase,
   pushFullStateToSupabase,
+  runSupabaseDiagnostics,
   syncOwnerToSupabase,
   syncPaymentsToSupabase,
   syncPropertyToSupabase,
@@ -100,15 +101,20 @@ export default function App() {
   const [syncInfo, setSyncInfo] = useState<SyncStatusInfo>({
     status: isSupabaseConfigured ? 'connecting' : 'local',
     realtimeState: isSupabaseConfigured ? 'SUBSCRIBING' : 'OFFLINE',
+    realtimeError: null,
+    restOk: null,
     lastSyncedAt: null,
     errorMessage: null,
     isConfigured: isSupabaseConfigured,
     remoteEmpty: false,
+    counts: null,
+    diagnostics: null,
   });
 
   const stateRef = useRef<AppState>(state);
   const isMountedRef = useRef(true);
   const restErrorRef = useRef<string | null>(null);
+  const realtimeStateRef = useRef<string>(isSupabaseConfigured ? 'SUBSCRIBING' : 'OFFLINE');
   const pullTimerRef = useRef<number | null>(null);
   const ownerDebounceTimersRef = useRef<Record<string, number>>({});
   const inFlightSyncCountRef = useRef(0);
@@ -133,6 +139,14 @@ export default function App() {
     };
   }, []);
 
+  const resolveRestSuccessStatus = useCallback(() => {
+    return realtimeStateRef.current === 'CHANNEL_ERROR' ||
+      realtimeStateRef.current === 'TIMED_OUT' ||
+      realtimeStateRef.current === 'CLOSED'
+      ? 'rest_only'
+      : 'synced';
+  }, []);
+
   const runSyncTask = useCallback(async (task: () => Promise<{ error: string | null }>) => {
     if (!isSupabaseConfigured || !supabase) return;
     inFlightSyncCountRef.current += 1;
@@ -150,19 +164,21 @@ export default function App() {
       setSyncInfo((prev) => ({
         ...prev,
         status: 'error',
+        restOk: false,
         errorMessage: result.error,
       }));
     } else if (inFlightSyncCountRef.current === 0) {
       restErrorRef.current = null;
       setSyncInfo((prev) => ({
         ...prev,
-        status: 'synced',
+        status: resolveRestSuccessStatus(),
+        restOk: true,
         lastSyncedAt: new Date().toISOString(),
         errorMessage: null,
         remoteEmpty: false,
       }));
     }
-  }, []);
+  }, [resolveRestSuccessStatus]);
 
   const handleSyncNow = useCallback(async () => {
     if (!isSupabaseConfigured || !supabase) return;
@@ -172,7 +188,7 @@ export default function App() {
       errorMessage: null,
     }));
 
-    const { state: remoteState, isEmpty, error } = await pullStateFromSupabase(stateRef.current);
+    const { state: remoteState, isEmpty, counts, error } = await pullStateFromSupabase(stateRef.current);
     if (!isMountedRef.current) return;
 
     if (error) {
@@ -180,6 +196,7 @@ export default function App() {
       setSyncInfo((prev) => ({
         ...prev,
         status: 'error',
+        restOk: false,
         errorMessage: error,
       }));
       return;
@@ -190,10 +207,12 @@ export default function App() {
     if (isEmpty) {
       setSyncInfo((prev) => ({
         ...prev,
-        status: 'synced',
+        status: resolveRestSuccessStatus(),
+        restOk: true,
         lastSyncedAt: new Date().toISOString(),
         errorMessage: null,
         remoteEmpty: true,
+        counts,
       }));
       return;
     }
@@ -216,16 +235,38 @@ export default function App() {
 
     setSyncInfo((prev) => ({
       ...prev,
-      status: 'synced',
+      status: resolveRestSuccessStatus(),
+      restOk: true,
       lastSyncedAt: new Date().toISOString(),
       errorMessage: null,
       remoteEmpty: false,
+      counts,
     }));
-  }, []);
+  }, [resolveRestSuccessStatus]);
 
   const handlePushLocalToRemote = useCallback(async () => {
     await runSyncTask(() => pushFullStateToSupabase(stateRef.current));
-  }, [runSyncTask]);
+    if (isMountedRef.current && !restErrorRef.current) {
+      handleSyncNow();
+    }
+  }, [runSyncTask, handleSyncNow]);
+
+  const handleRunDiagnostics = useCallback(async () => {
+    if (!isSupabaseConfigured || !supabase) return;
+    const checks = await runSupabaseDiagnostics();
+    if (!isMountedRef.current) return;
+    const firstErr = checks.find((c) => !c.ok)?.error || null;
+    if (firstErr) {
+      restErrorRef.current = firstErr;
+    }
+    setSyncInfo((prev) => ({
+      ...prev,
+      diagnostics: checks,
+      restOk: !firstErr,
+      status: firstErr ? 'error' : resolveRestSuccessStatus(),
+      errorMessage: firstErr,
+    }));
+  }, [resolveRestSuccessStatus]);
 
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) return;
@@ -258,26 +299,36 @@ export default function App() {
 
     channel.subscribe((channelStatus, err) => {
       if (disposed || !isMountedRef.current) return;
+      realtimeStateRef.current = channelStatus;
       if (channelStatus === 'SUBSCRIBED') {
         setSyncInfo((prev) => ({
           ...prev,
           realtimeState: 'SUBSCRIBED',
+          realtimeError: null,
           status: restErrorRef.current
             ? 'error'
-            : prev.lastSyncedAt
+            : prev.restOk
             ? 'synced'
             : prev.status,
           errorMessage: restErrorRef.current ? restErrorRef.current : null,
         }));
       } else if (channelStatus === 'CHANNEL_ERROR' || channelStatus === 'TIMED_OUT') {
         const detail = err?.message ? ` (${err.message})` : '';
+        const rtMsg = `Realtime channel ${channelStatus}${detail}.`;
         setSyncInfo((prev) => ({
           ...prev,
           realtimeState: channelStatus,
-          status: 'error',
-          errorMessage:
-            restErrorRef.current ||
-            `Realtime channel ${channelStatus}${detail} — check Supabase Realtime replication.`,
+          realtimeError: rtMsg,
+          status: restErrorRef.current
+            ? 'error'
+            : prev.restOk
+            ? 'rest_only'
+            : 'error',
+          errorMessage: restErrorRef.current
+            ? restErrorRef.current
+            : prev.restOk
+            ? null
+            : `${rtMsg} Check Supabase Realtime replication.`,
         }));
       } else {
         setSyncInfo((prev) => ({
@@ -287,8 +338,21 @@ export default function App() {
       }
     });
 
+    // Gentle fallback polling if Realtime WebSocket is blocked or unavailable
+    const fallbackPollId = window.setInterval(() => {
+      if (
+        !disposed &&
+        inFlightSyncCountRef.current === 0 &&
+        realtimeStateRef.current !== 'SUBSCRIBED' &&
+        !restErrorRef.current
+      ) {
+        handleSyncNow();
+      }
+    }, 15000);
+
     return () => {
       disposed = true;
+      window.clearInterval(fallbackPollId);
       if (pullTimerRef.current !== null) {
         window.clearTimeout(pullTimerRef.current);
         pullTimerRef.current = null;
@@ -761,6 +825,7 @@ export default function App() {
               syncInfo={syncInfo}
               onSyncNow={handleSyncNow}
               onPushLocalToRemote={handlePushLocalToRemote}
+              onRunDiagnostics={handleRunDiagnostics}
             />
             <button
               type="button"
