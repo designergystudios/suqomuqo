@@ -1,0 +1,6 @@
+{
+  "name": "Suqomuqo Rent Manager",
+  "description": "Property and container rent collection ledger for Suqomuqo Enterprises Ltd covering RIAT Market, Asembo Hardware, M-Pesa receipt tracking, and 3-year backdated records.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
