@@ -2,12 +2,17 @@ import React, { useMemo, useState } from 'react';
 import {
   Download,
   Edit2,
+  FileDown,
   FileSpreadsheet,
   Plus,
   Search,
   Trash2,
   Users,
 } from 'lucide-react';
+import {
+  downloadMasterLedgerPdf,
+  downloadOwnerLedgerPdf,
+} from '../utils/pdfReports';
 import { AppState, ContainerOwner } from '../types';
 import {
   computeOwnerAllYearsSummary,
@@ -141,6 +146,20 @@ export const OwnersView: React.FC<OwnersViewProps> = ({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              downloadMasterLedgerPdf(state, {
+                propertyId: propertyFilter,
+                year: selectedYear,
+                monthIndex: 'all',
+              })
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
+          >
+            <FileDown className="w-3.5 h-3.5" />
+            Download PDF
+          </button>
           <button
             type="button"
             onClick={handleExportCsv}
@@ -329,6 +348,18 @@ export const OwnersView: React.FC<OwnersViewProps> = ({
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              downloadOwnerLedgerPdf(owner, prop, state, selectedYear)
+                            }
+                            className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors"
+                            title={`Download ${owner.name} PDF statement`}
+                            aria-label={`Download PDF statement for ${owner.name}`}
+                          >
+                            <FileDown className="w-3.5 h-3.5" />
+                            PDF
+                          </button>
                           <button
                             type="button"
                             onClick={() => onOpenLedger(owner.id)}

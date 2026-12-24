@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Building2,
   FileSpreadsheet,
+  FileText,
   LayoutDashboard,
   Menu,
   MessageSquare,
@@ -29,10 +30,32 @@ import { LedgerView } from './components/LedgerView';
 import { PropertiesView } from './components/PropertiesView';
 import { PropertyWorkspaceView } from './components/PropertyWorkspaceView';
 import { ReceiptsView } from './components/ReceiptsView';
+import { ReportsView } from './components/ReportsView';
 import { SettingsView } from './components/SettingsView';
 import { OwnerModal } from './components/OwnerModal';
 import { BulkAddOwnersModal } from './components/BulkAddOwnersModal';
 import { ReminderMode, WhatsAppRemindersModal } from './components/WhatsAppRemindersModal';
+import { DatabaseStatusLight } from './components/DatabaseStatusLight';
+import { isSupabaseConfigured, supabase } from './lib/supabase';
+import {
+  SyncStatusInfo,
+  deleteOwnerFromSupabase,
+  deletePropertyFromSupabase,
+  pullStateFromSupabase,
+  pushFullStateToSupabase,
+  syncOwnerToSupabase,
+  syncPaymentsToSupabase,
+  syncPropertyToSupabase,
+  syncSettingsToSupabase,
+} from './store/supabaseSync';
+
+const SYNCED_TABLES = [
+  'company_settings',
+  'properties',
+  'container_owners',
+  'tenants',
+  'rent_payments',
+] as const;
 
 const GLOBAL_NAV: {
   id: ActiveView;
@@ -42,6 +65,7 @@ const GLOBAL_NAV: {
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'owners', label: 'All Owners', icon: Users },
   { id: 'receipts', label: 'M-Pesa Receipts', icon: ReceiptText },
+  { id: 'reports', label: 'Ledger Reports', icon: FileText },
   { id: 'properties', label: 'Manage Properties', icon: Building2 },
   { id: 'settings', label: 'Terms & Settings', icon: Settings },
 ];
@@ -73,15 +97,214 @@ export default function App() {
   const [waDefaultPropertyId, setWaDefaultPropertyId] = useState<string>('all');
   const [waDefaultMode, setWaDefaultMode] = useState<ReminderMode>('rent');
 
+  const [syncInfo, setSyncInfo] = useState<SyncStatusInfo>({
+    status: isSupabaseConfigured ? 'connecting' : 'local',
+    realtimeState: isSupabaseConfigured ? 'SUBSCRIBING' : 'OFFLINE',
+    lastSyncedAt: null,
+    errorMessage: null,
+    isConfigured: isSupabaseConfigured,
+    remoteEmpty: false,
+  });
+
+  const stateRef = useRef<AppState>(state);
+  const isMountedRef = useRef(true);
+  const restErrorRef = useRef<string | null>(null);
+  const pullTimerRef = useRef<number | null>(null);
+  const ownerDebounceTimersRef = useRef<Record<string, number>>({});
+  const inFlightSyncCountRef = useRef(0);
+
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+
   useEffect(() => {
     saveState(state);
   }, [state]);
 
-  const updateState = (updater: (prev: AppState) => AppState) => {
-    setState((prev) => ({
-      ...updater(prev),
-      lastSavedAt: new Date().toISOString(),
+  useEffect(() => {
+    isMountedRef.current = true;
+    const timersMap = ownerDebounceTimersRef.current;
+    return () => {
+      isMountedRef.current = false;
+      if (pullTimerRef.current !== null) {
+        window.clearTimeout(pullTimerRef.current);
+      }
+      Object.values(timersMap).forEach((timerId) => window.clearTimeout(timerId));
+    };
+  }, []);
+
+  const runSyncTask = useCallback(async (task: () => Promise<{ error: string | null }>) => {
+    if (!isSupabaseConfigured || !supabase) return;
+    inFlightSyncCountRef.current += 1;
+    setSyncInfo((prev) => ({
+      ...prev,
+      status: 'syncing',
+      errorMessage: null,
     }));
+    const result = await task();
+    inFlightSyncCountRef.current = Math.max(0, inFlightSyncCountRef.current - 1);
+    if (!isMountedRef.current) return;
+
+    if (result.error) {
+      restErrorRef.current = result.error;
+      setSyncInfo((prev) => ({
+        ...prev,
+        status: 'error',
+        errorMessage: result.error,
+      }));
+    } else if (inFlightSyncCountRef.current === 0) {
+      restErrorRef.current = null;
+      setSyncInfo((prev) => ({
+        ...prev,
+        status: 'synced',
+        lastSyncedAt: new Date().toISOString(),
+        errorMessage: null,
+        remoteEmpty: false,
+      }));
+    }
+  }, []);
+
+  const handleSyncNow = useCallback(async () => {
+    if (!isSupabaseConfigured || !supabase) return;
+    setSyncInfo((prev) => ({
+      ...prev,
+      status: prev.lastSyncedAt ? 'syncing' : 'connecting',
+      errorMessage: null,
+    }));
+
+    const { state: remoteState, isEmpty, error } = await pullStateFromSupabase(stateRef.current);
+    if (!isMountedRef.current) return;
+
+    if (error) {
+      restErrorRef.current = error;
+      setSyncInfo((prev) => ({
+        ...prev,
+        status: 'error',
+        errorMessage: error,
+      }));
+      return;
+    }
+
+    restErrorRef.current = null;
+
+    if (isEmpty) {
+      setSyncInfo((prev) => ({
+        ...prev,
+        status: 'synced',
+        lastSyncedAt: new Date().toISOString(),
+        errorMessage: null,
+        remoteEmpty: true,
+      }));
+      return;
+    }
+
+    if (remoteState) {
+      setState(remoteState);
+      setSelectedOwnerId((prevId) =>
+        prevId && remoteState.owners.some((o) => o.id === prevId)
+          ? prevId
+          : remoteState.owners[0]?.id || null
+      );
+      setActivePropertyId((prevId) =>
+        prevId && remoteState.properties.some((p) => p.id === prevId)
+          ? prevId
+          : remoteState.properties.find((p) => p.id === 'prop-riat-market')?.id ||
+            remoteState.properties[0]?.id ||
+            null
+      );
+    }
+
+    setSyncInfo((prev) => ({
+      ...prev,
+      status: 'synced',
+      lastSyncedAt: new Date().toISOString(),
+      errorMessage: null,
+      remoteEmpty: false,
+    }));
+  }, []);
+
+  const handlePushLocalToRemote = useCallback(async () => {
+    await runSyncTask(() => pushFullStateToSupabase(stateRef.current));
+  }, [runSyncTask]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return;
+    const client = supabase;
+    let disposed = false;
+
+    handleSyncNow();
+
+    const schedulePull = () => {
+      if (disposed) return;
+      if (pullTimerRef.current !== null) {
+        window.clearTimeout(pullTimerRef.current);
+      }
+      pullTimerRef.current = window.setTimeout(() => {
+        pullTimerRef.current = null;
+        if (!disposed && inFlightSyncCountRef.current === 0) {
+          handleSyncNow();
+        }
+      }, 600);
+    };
+
+    const channel = client.channel(`suqomuqo-db-sync-${Date.now()}`);
+    SYNCED_TABLES.forEach((table) => {
+      channel.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table },
+        schedulePull
+      );
+    });
+
+    channel.subscribe((channelStatus, err) => {
+      if (disposed || !isMountedRef.current) return;
+      if (channelStatus === 'SUBSCRIBED') {
+        setSyncInfo((prev) => ({
+          ...prev,
+          realtimeState: 'SUBSCRIBED',
+          status: restErrorRef.current
+            ? 'error'
+            : prev.lastSyncedAt
+            ? 'synced'
+            : prev.status,
+          errorMessage: restErrorRef.current ? restErrorRef.current : null,
+        }));
+      } else if (channelStatus === 'CHANNEL_ERROR' || channelStatus === 'TIMED_OUT') {
+        const detail = err?.message ? ` (${err.message})` : '';
+        setSyncInfo((prev) => ({
+          ...prev,
+          realtimeState: channelStatus,
+          status: 'error',
+          errorMessage:
+            restErrorRef.current ||
+            `Realtime channel ${channelStatus}${detail} — check Supabase Realtime replication.`,
+        }));
+      } else {
+        setSyncInfo((prev) => ({
+          ...prev,
+          realtimeState: channelStatus,
+        }));
+      }
+    });
+
+    return () => {
+      disposed = true;
+      if (pullTimerRef.current !== null) {
+        window.clearTimeout(pullTimerRef.current);
+        pullTimerRef.current = null;
+      }
+      client.removeChannel(channel);
+    };
+  }, [handleSyncNow]);
+
+  const updateState = (updater: (prev: AppState) => AppState): AppState => {
+    const next: AppState = {
+      ...updater(stateRef.current),
+      lastSavedAt: new Date().toISOString(),
+    };
+    stateRef.current = next;
+    setState(next);
+    return next;
   };
 
   const handleSaveOwnerWithReceipts = (
@@ -109,6 +332,14 @@ export default function App() {
     if (!editingOwner) {
       setSelectedOwnerId(owner.id);
     }
+    runSyncTask(async () => {
+      const ownerRes = await syncOwnerToSupabase(owner);
+      if (ownerRes.error) return ownerRes;
+      if (receipts.length > 0 || deletedPaymentKeys.length > 0) {
+        return syncPaymentsToSupabase(receipts, deletedPaymentKeys);
+      }
+      return { error: null };
+    });
   };
 
   const handleUpdateOwner = (owner: ContainerOwner) => {
@@ -116,6 +347,16 @@ export default function App() {
       ...prev,
       owners: prev.owners.map((o) => (o.id === owner.id ? owner : o)),
     }));
+    if (isSupabaseConfigured && supabase) {
+      const existingTimer = ownerDebounceTimersRef.current[owner.id];
+      if (existingTimer !== undefined) {
+        window.clearTimeout(existingTimer);
+      }
+      ownerDebounceTimersRef.current[owner.id] = window.setTimeout(() => {
+        delete ownerDebounceTimersRef.current[owner.id];
+        runSyncTask(() => syncOwnerToSupabase(owner));
+      }, 500);
+    }
   };
 
   const handleDeleteOwner = (ownerId: string) => {
@@ -134,6 +375,7 @@ export default function App() {
         payments: nextPayments,
       };
     });
+    runSyncTask(() => deleteOwnerFromSupabase(ownerId));
   };
 
   const handleBulkAddOwners = (newOwners: ContainerOwner[]) => {
@@ -148,6 +390,13 @@ export default function App() {
     } else {
       setActiveView('owners');
     }
+    if (newOwners.length > 0) {
+      runSyncTask(async () => {
+        const results = await Promise.all(newOwners.map((o) => syncOwnerToSupabase(o)));
+        const firstErr = results.find((r) => r.error);
+        return firstErr || { error: null };
+      });
+    }
   };
 
   const handleUpsertPayment = (payment: RentPayment) => {
@@ -158,6 +407,7 @@ export default function App() {
         [payment.key]: payment,
       },
     }));
+    runSyncTask(() => syncPaymentsToSupabase([payment]));
   };
 
   const handleBatchUpsertPayments = (payments: RentPayment[]) => {
@@ -168,6 +418,9 @@ export default function App() {
       });
       return { ...prev, payments: next };
     });
+    if (payments.length > 0) {
+      runSyncTask(() => syncPaymentsToSupabase(payments));
+    }
   };
 
   const handleSaveProperty = (property: Property) => {
@@ -180,6 +433,7 @@ export default function App() {
           : [...prev.properties, property],
       };
     });
+    runSyncTask(() => syncPropertyToSupabase(property));
   };
 
   const handleDeleteProperty = (propertyId: string) => {
@@ -191,16 +445,18 @@ export default function App() {
       }
       return { ...prev, properties: nextProps };
     });
+    runSyncTask(() => deletePropertyFromSupabase(propertyId));
   };
 
   const handleAddYear = (year: number) => {
-    updateState((prev) => ({
+    const next = updateState((prev) => ({
       ...prev,
       availableYears: Array.from(new Set([...prev.availableYears, year])).sort(
         (a, b) => a - b
       ),
     }));
     setSelectedYear(year);
+    runSyncTask(() => syncSettingsToSupabase(next));
   };
 
   const handleUpdateSettings = (
@@ -215,7 +471,8 @@ export default function App() {
       >
     >
   ) => {
-    updateState((prev) => ({ ...prev, ...patch }));
+    const next = updateState((prev) => ({ ...prev, ...patch }));
+    runSyncTask(() => syncSettingsToSupabase(next));
   };
 
   const handleImportState = (nextState: AppState) => {
@@ -224,6 +481,7 @@ export default function App() {
       version: 3,
       lastSavedAt: new Date().toISOString(),
     };
+    stateRef.current = normalized;
     setState(normalized);
     setSelectedOwnerId(normalized.owners[0]?.id || null);
     setActivePropertyId(normalized.properties[0]?.id || null);
@@ -233,10 +491,12 @@ export default function App() {
     ) {
       setSelectedYear(normalized.availableYears[normalized.availableYears.length - 1]);
     }
+    runSyncTask(() => pushFullStateToSupabase(normalized));
   };
 
   const handleResetState = () => {
     const fresh = createInitialState();
+    stateRef.current = fresh;
     setState(fresh);
     setSelectedOwnerId(fresh.owners[0]?.id || null);
     setActivePropertyId(fresh.properties[0]?.id || null);
@@ -318,6 +578,8 @@ export default function App() {
         return `${state.companyName} / Manage Properties`;
       case 'receipts':
         return `${state.companyName} / M-Pesa Receipts`;
+      case 'reports':
+        return `${state.companyName} / Ledger Reports & PDFs`;
       case 'settings':
         return `${state.companyName} / Terms & Settings`;
       default:
@@ -494,14 +756,21 @@ export default function App() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => openAddOwnerModal()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-[#166534] hover:bg-[#14532D] rounded-lg transition-colors whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Add Owner
-          </button>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <DatabaseStatusLight
+              syncInfo={syncInfo}
+              onSyncNow={handleSyncNow}
+              onPushLocalToRemote={handlePushLocalToRemote}
+            />
+            <button
+              type="button"
+              onClick={() => openAddOwnerModal()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-[#166534] hover:bg-[#14532D] rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Add Owner
+            </button>
+          </div>
         </header>
 
         {/* Main Workspace Content */}
@@ -584,6 +853,17 @@ export default function App() {
           {activeView === 'receipts' && (
             <ReceiptsView
               state={state}
+              onOpenOwnerLedger={(id, yr) => openOwnerLedger(id, yr)}
+            />
+          )}
+
+          {activeView === 'reports' && (
+            <ReportsView
+              state={state}
+              selectedYear={selectedYear}
+              selectedOwnerId={selectedOwnerId}
+              onSelectYear={setSelectedYear}
+              onSelectOwner={setSelectedOwnerId}
               onOpenOwnerLedger={(id, yr) => openOwnerLedger(id, yr)}
             />
           )}

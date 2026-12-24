@@ -150,4 +150,38 @@ insert into public.tenants (id, owner_id, unit_label, name, phone, business_type
 values
 ${riatTenantRows}
 on conflict (id) do nothing;
+
+-- Seed default company settings row
+insert into public.company_settings (id, company_name, default_paybill, currency, available_years)
+values ('default', 'Suqomuqo Enterprises Ltd', '${RIAT_MARKET_PAYBILL}', 'Ksh', array[2023, 2024, 2025, 2026])
+on conflict (id) do nothing;
+
+-- Enable Supabase Realtime replication for all 5 tables (required for the live green sync light)
+do $$
+declare
+  tbl text;
+begin
+  foreach tbl in array array['company_settings', 'properties', 'container_owners', 'tenants', 'rent_payments'] loop
+    begin
+      execute format('alter publication supabase_realtime add table public.%I', tbl);
+    exception when duplicate_object then
+      null;
+    end;
+  end loop;
+end $$;
+
+-- Row Level Security (RLS) note:
+-- This app currently connects with your VITE_SUPABASE_ANON_KEY (no login screen yet).
+-- If your Supabase project has RLS enabled on these tables, REST reads/writes will fail with
+-- "Permission denied (42501)" until policies exist.
+-- For a production deployment with public URL access, add Supabase Auth first and restrict
+-- policies to authenticated admin users (e.g. auth.role() = 'authenticated').
+-- To test quickly in a private Supabase project before adding Auth, you can uncomment the
+-- development-only policies below (do not leave these open on sensitive public data):
+--
+-- alter table public.company_settings disable row level security;
+-- alter table public.properties disable row level security;
+-- alter table public.container_owners disable row level security;
+-- alter table public.tenants disable row level security;
+-- alter table public.rent_payments disable row level security;
 `;

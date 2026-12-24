@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Building2,
   Edit2,
+  FileDown,
   FileSpreadsheet,
   Plus,
   ReceiptText,
@@ -9,6 +10,10 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
+import {
+  downloadMasterLedgerPdf,
+  downloadOwnerLedgerPdf,
+} from '../utils/pdfReports';
 import { AppState, ContainerOwner, Property, RentPayment } from '../types';
 import {
   MONTH_SHORT,
@@ -180,6 +185,21 @@ export const PropertyWorkspaceView: React.FC<PropertyWorkspaceViewProps> = ({
               </button>
             ))}
           </div>
+
+          <button
+            type="button"
+            onClick={() =>
+              downloadMasterLedgerPdf(state, {
+                propertyId: property.id,
+                year: selectedYear,
+                monthIndex: 'all',
+              })
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg whitespace-nowrap"
+          >
+            <FileDown className="w-3.5 h-3.5" />
+            PDF Report
+          </button>
 
           <button
             type="button"
@@ -386,6 +406,23 @@ export const PropertyWorkspaceView: React.FC<PropertyWorkspaceViewProps> = ({
                           </td>
                           <td className="px-4 py-3 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  downloadOwnerLedgerPdf(
+                                    owner,
+                                    property,
+                                    state,
+                                    selectedYear
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md"
+                                title={`Download ${owner.name} PDF statement`}
+                                aria-label={`Download PDF statement for ${owner.name}`}
+                              >
+                                <FileDown className="w-3.5 h-3.5" />
+                                PDF
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => {

@@ -5,10 +5,12 @@ import {
   ChevronRight,
   Download,
   Edit2,
+  FileDown,
   Plus,
   Printer,
   Trash2,
 } from 'lucide-react';
+import { downloadOwnerLedgerPdf } from '../utils/pdfReports';
 import { AppState, ContainerOwner, PaymentMethod, RentPayment } from '../types';
 import {
   computeOwnerAllYearsSummary,
@@ -354,11 +356,19 @@ export const LedgerView: React.FC<LedgerViewProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => downloadOwnerLedgerPdf(owner, property, state, selectedYear)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold bg-[#166534] text-white hover:bg-[#14532D] rounded-lg whitespace-nowrap"
+            >
+              <FileDown className="w-3.5 h-3.5" />
+              Download PDF
+            </button>
+            <button
+              type="button"
               onClick={() => window.print()}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-slate-900 text-white hover:bg-slate-800 rounded-lg whitespace-nowrap"
             >
               <Printer className="w-3.5 h-3.5" />
-              Print / Save PDF
+              Print
             </button>
           </div>
         </div>

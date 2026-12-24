@@ -80,4 +80,5 @@ export type ActiveView =
   | 'ledger'
   | 'properties'
   | 'receipts'
+  | 'reports'
   | 'settings';
